@@ -1,0 +1,6 @@
+{
+  "name": "Lumex Perú — Cálculo Eléctrico e Iluminación 3D",
+  "description": "Calculadora luminotécnica y eléctrica 3D en plano arquitectónico según las normas RNE EM.010 y CNE de Perú, con exportación local y notas en Google Keep.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
