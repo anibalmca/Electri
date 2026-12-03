@@ -5,6 +5,7 @@ import {
   kelvinCategoryLabel,
   LampTypeId,
   LightFixtureNode,
+  normalizeDimensions,
   RoomDimensions,
   RoomTypeId,
 } from './peruLightingCalc';
@@ -17,33 +18,46 @@ export function formatCalculationNoteText(
   calc: ElectricalCalculationResult,
   fixtures: LightFixtureNode[]
 ): { title: string; body: string } {
+  const norm = normalizeDimensions(dimensions);
   const roomSpec = getRoomSpec(roomType);
   const lampSpec = getLampSpec(lampId);
 
-  const title = `Cálculo Eléctrico · ${roomSpec.label} (${dimensions.lengthM}m × ${dimensions.widthM}m)`;
+  const shapeLabel =
+    norm.shape === 'cuadrada'
+      ? 'Cuadrada'
+      : norm.shape === 'forma_l'
+      ? 'Forma en L'
+      : 'Rectangular';
+
+  const title = `Cálculo Eléctrico · ${roomSpec.label} (${shapeLabel} ${norm.lengthM}m × ${norm.widthM}m)`;
 
   const coordsList = fixtures
     .map(
       (f, idx) =>
-        `  ${idx + 1}. (${(f.x + dimensions.lengthM / 2).toFixed(2)}m, ${(
+        `  ${idx + 1}. (${(f.x + norm.lengthM / 2).toFixed(2)}m, ${(
           f.z +
-          dimensions.widthM / 2
+          norm.widthM / 2
         ).toFixed(2)}m) — ${getLampSpec(f.lampId).shortLabel} · ${f.kelvin}K · ${
           f.watts
         }W`
     )
     .join('\n');
 
+  const lWingLine =
+    norm.shape === 'forma_l'
+      ? `\n• Alas en L: Ala vertical ${norm.armLengthM} m · Ala superior ${norm.armWidthM} m`
+      : '';
+
   const body = [
-    `DIMENSIONES DEL PLANO`,
-    `• Largo × Ancho × Altura: ${dimensions.lengthM} m × ${dimensions.widthM} m × ${dimensions.heightM} m`,
+    `DIMENSIONES DEL PLANO (${shapeLabel.toUpperCase()})`,
+    `• Largo × Ancho × Altura: ${norm.lengthM} m × ${norm.widthM} m × ${norm.heightM} m${lWingLine}`,
     `• Área: ${calc.areaM2} m² | Perímetro: ${calc.perimeterM} m`,
     ``,
     `ILUMINACIÓN GENERADA (RNE EM.010 PERÚ)`,
     `• Ambiente: ${roomSpec.label} (Mín. norma: ${calc.minLuxRNE} lx)`,
     `• Luminaria base: ${lampSpec.label}`,
     `• Temperatura de color: ${kelvin} K (${kelvinCategoryLabel(kelvin)})`,
-    `• Cantidad total: ${calc.fixtureCount} luminaria(s) (${calc.gridCols} × ${calc.gridRows})`,
+    `• Cantidad total: ${calc.fixtureCount} luminaria(s)`,
     `• Flujo instalado: ${calc.installedLumensTotal} lm (Requerido: ${calc.requiredLumensTotal} lm)`,
     `• Iluminancia lograda: ${calc.achievedLux} lx — ${
       calc.meetsRNE ? 'CUMPLE RNE EM.010' : 'DÉFICIT LUMÍNICO'
@@ -66,8 +80,8 @@ export function formatCalculationNoteText(
 }
 
 /**
- * Generates a completely self-contained, single-file HTML calculator + interactive 2D/isometric
- * floorplan that runs offline from any local file (file://) without server dependencies.
+ * Generates a completely self-contained, single-file HTML calculator + interactive
+ * floorplan (square, rectangular, or L-shape) that runs offline from file://.
  */
 export function downloadStandaloneLocalHtml(
   dimensions: RoomDimensions,
@@ -75,6 +89,7 @@ export function downloadStandaloneLocalHtml(
   lampId: LampTypeId,
   kelvin: number
 ) {
+  const norm = normalizeDimensions(dimensions);
   const htmlContent = `<!doctype html>
 <html lang="es">
 <head>
@@ -88,9 +103,6 @@ export function downloadStandaloneLocalHtml(
       --ink: #0f172a;
       --muted: #475569;
       --border: #e2e8f0;
-      --accent: #b45309;
-      --accent-soft: #fef3c7;
-      --ok: #047857;
     }
     * { box-sizing: border-box; }
     body {
@@ -138,9 +150,10 @@ export function downloadStandaloneLocalHtml(
       color: var(--ink);
     }
     .row-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .row-3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
     input, select {
       width: 100%;
-      padding: 9px 11px;
+      padding: 9px 10px;
       border: 1px solid #cbd5e1;
       border-radius: 6px;
       font-size: 14px;
@@ -158,16 +171,21 @@ export function downloadStandaloneLocalHtml(
       cursor: pointer;
     }
     .btn:hover { background: #1e293b; }
-    .presets { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }
-    .preset-btn {
-      padding: 5px 10px;
+    .shapes { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 6px; margin-bottom: 14px; }
+    .shape-btn {
+      padding: 7px 8px;
       border: 1px solid var(--border);
       border-radius: 6px;
       background: #f8fafc;
       font-size: 12px;
+      font-weight: 600;
       cursor: pointer;
     }
-    .preset-btn:hover { border-color: #94a3b8; }
+    .shape-btn.active {
+      background: #0f172a;
+      color: #fff;
+      border-color: #0f172a;
+    }
     .canvas-wrap {
       background: var(--surface);
       border: 1px solid var(--border);
@@ -213,31 +231,39 @@ export function downloadStandaloneLocalHtml(
 </head>
 <body>
   <header>
-    <h1>Lumex Perú · Archivo Local</h1>
+    <h1>MECANOS ELECTRIC SAC · create by mejia</h1>
     <span>RNE EM.010 & CNE Utilización · 220 V 60 Hz · Clic en el plano para agregar foco</span>
   </header>
   <main>
     <section class="panel">
-      <div class="presets">
-        <button class="preset-btn" onclick="setDims(2,2)">2×2 m (4 m²)</button>
-        <button class="preset-btn" onclick="setDims(3,3)">3×3 m (9 m²)</button>
-        <button class="preset-btn" onclick="setDims(3,4)">3×4 m (12 m²)</button>
-        <button class="preset-btn" onclick="setDims(4,4)">4×4 m (16 m²)</button>
-        <button class="preset-btn" onclick="setDims(5,4)">5×4 m (20 m²)</button>
+      <div class="shapes">
+        <button id="btn-cuad" class="shape-btn" onclick="setShape('cuadrada')">Cuadrada</button>
+        <button id="btn-rect" class="shape-btn" onclick="setShape('rectangular')">Rectangular</button>
+        <button id="btn-l" class="shape-btn" onclick="setShape('forma_l')">Forma en L</button>
       </div>
-      <div class="row-2">
+      <div class="row-3">
         <div class="field">
           <label for="len">Largo (m)</label>
-          <input id="len" type="number" step="0.5" min="1" max="20" value="${dimensions.lengthM}" />
+          <input id="len" type="text" inputmode="decimal" value="${norm.lengthM}" />
         </div>
         <div class="field">
           <label for="wid">Ancho (m)</label>
-          <input id="wid" type="number" step="0.5" min="1" max="20" value="${dimensions.widthM}" />
+          <input id="wid" type="text" inputmode="decimal" value="${norm.widthM}" />
+        </div>
+        <div class="field">
+          <label for="hei">Altura (m)</label>
+          <input id="hei" type="text" inputmode="decimal" value="${norm.heightM}" />
         </div>
       </div>
-      <div class="field">
-        <label for="hei">Altura techo (m)</label>
-        <input id="hei" type="number" step="0.1" min="2.1" max="6" value="${dimensions.heightM}" />
+      <div id="l-fields" class="row-2" style="display:none;">
+        <div class="field">
+          <label for="armLen">Ala vertical (m)</label>
+          <input id="armLen" type="text" inputmode="decimal" value="${norm.armLengthM}" />
+        </div>
+        <div class="field">
+          <label for="armWid">Ala superior (m)</label>
+          <input id="armWid" type="text" inputmode="decimal" value="${norm.armWidthM}" />
+        </div>
       </div>
       <div class="field">
         <label for="room">Tipo de ambiente (Perú RNE)</label>
@@ -249,6 +275,8 @@ export function downloadStandaloneLocalHtml(
           <option value="estudio" ${roomType === 'estudio' ? 'selected' : ''}>Estudio / Oficina (500 lx)</option>
           <option value="pasadizo" ${roomType === 'pasadizo' ? 'selected' : ''}>Pasadizo (100 lx)</option>
           <option value="comercio" ${roomType === 'comercio' ? 'selected' : ''}>Local Comercial (500 lx)</option>
+          <option value="garaje" ${roomType === 'garaje' ? 'selected' : ''}>Garaje (100 lx)</option>
+          <option value="patio" ${roomType === 'patio' ? 'selected' : ''}>Patio / Exterior (75 lx)</option>
         </select>
       </div>
       <div class="field">
@@ -257,6 +285,10 @@ export function downloadStandaloneLocalHtml(
           <option value="panel_led" ${lampId === 'panel_led' ? 'selected' : ''}>Panel LED 18W (1800 lm)</option>
           <option value="foco_led" ${lampId === 'foco_led' ? 'selected' : ''}>Foco Bulbo LED 12W (1140 lm)</option>
           <option value="tubo_led" ${lampId === 'tubo_led' ? 'selected' : ''}>Tubo LED T8 18W (1980 lm)</option>
+          <option value="downlight_alta" ${lampId === 'downlight_alta' ? 'selected' : ''}>Downlight LED 24W (2640 lm)</option>
+          <option value="aplique_pasillo" ${lampId === 'aplique_pasillo' ? 'selected' : ''}>Plafón LED 9W IP44 (850 lm)</option>
+          <option value="hermetica_ip65" ${lampId === 'hermetica_ip65' ? 'selected' : ''}>Hermética IP65 36W (3960 lm)</option>
+          <option value="campana_trabajo" ${lampId === 'campana_trabajo' ? 'selected' : ''}>Lineal Trabajo 40W (4800 lm)</option>
           <option value="incandescente" ${lampId === 'incandescente' ? 'selected' : ''}>Incandescente 60W (800 lm)</option>
         </select>
       </div>
@@ -288,15 +320,39 @@ export function downloadStandaloneLocalHtml(
       bano: { lux: 200, min: 150, name: 'Baño' },
       estudio: { lux: 500, min: 300, name: 'Estudio / Oficina' },
       pasadizo: { lux: 100, min: 100, name: 'Pasadizo' },
-      comercio: { lux: 500, min: 500, name: 'Comercio' }
+      comercio: { lux: 500, min: 500, name: 'Comercio' },
+      garaje: { lux: 100, min: 75, name: 'Garaje' },
+      patio: { lux: 75, min: 50, name: 'Patio / Exterior' }
     };
     const LAMPS = {
-      panel_led: { w: 18, lm: 1800, pf: 0.9, name: 'Panel LED 18W' },
+      panel_led: { w: 18, lm: 1800, pf: 0.92, name: 'Panel LED 18W' },
       foco_led: { w: 12, lm: 1140, pf: 0.9, name: 'Foco LED 12W' },
       tubo_led: { w: 18, lm: 1980, pf: 0.92, name: 'Tubo LED 18W' },
+      downlight_alta: { w: 24, lm: 2640, pf: 0.94, name: 'Downlight LED 24W' },
+      aplique_pasillo: { w: 9, lm: 850, pf: 0.9, name: 'Plafón LED 9W' },
+      hermetica_ip65: { w: 36, lm: 3960, pf: 0.95, name: 'Hermética IP65 36W' },
+      campana_trabajo: { w: 40, lm: 4800, pf: 0.95, name: 'Lineal Trabajo 40W' },
       incandescente: { w: 60, lm: 800, pf: 1.0, name: 'Incandescente 60W' }
     };
+    let shapeMode = '${norm.shape}';
     let fixtures = [];
+
+    function numVal(id, fallback) {
+      const raw = document.getElementById(id).value.replace(',', '.').trim();
+      const v = parseFloat(raw);
+      return Number.isFinite(v) && v > 0 ? v : fallback;
+    }
+
+    function setShape(s) {
+      shapeMode = s;
+      document.getElementById('btn-cuad').className = 'shape-btn' + (s === 'cuadrada' ? ' active' : '');
+      document.getElementById('btn-rect').className = 'shape-btn' + (s === 'rectangular' ? ' active' : '');
+      document.getElementById('btn-l').className = 'shape-btn' + (s === 'forma_l' ? ' active' : '');
+      document.getElementById('l-fields').style.display = s === 'forma_l' ? 'grid' : 'none';
+      document.getElementById('wid').disabled = s === 'cuadrada';
+      if (s === 'cuadrada') document.getElementById('wid').value = document.getElementById('len').value;
+      generar();
+    }
 
     function kelvinHex(k) {
       if (k <= 2700) return '#FFB36B';
@@ -306,51 +362,62 @@ export function downloadStandaloneLocalHtml(
       return '#E4EEFF';
     }
 
-    function setDims(l, w) {
-      document.getElementById('len').value = l;
-      document.getElementById('wid').value = w;
-      generar();
+    function getDims() {
+      const L = Math.max(0.5, numVal('len', 3));
+      const W = shapeMode === 'cuadrada' ? L : Math.max(0.5, numVal('wid', 3));
+      const H = Math.max(0.5, numVal('hei', 2.6));
+      const armL = Math.max(0.4, Math.min(L - 0.4, numVal('armLen', L * 0.5)));
+      const armW = Math.max(0.4, Math.min(W - 0.4, numVal('armWid', W * 0.5)));
+      const area = shapeMode === 'forma_l' ? L * W - (L - armL) * (W - armW) : L * W;
+      return { L, W, H, armL, armW, area, perim: 2 * (L + W) };
     }
 
-    function generar() {
-      const L = Math.max(1, parseFloat(document.getElementById('len').value) || 3);
-      const W = Math.max(1, parseFloat(document.getElementById('wid').value) || 3);
-      const H = Math.max(2.1, parseFloat(document.getElementById('hei').value) || 2.6);
-      const room = ROOMS[document.getElementById('room').value];
-      const lamp = LAMPS[document.getElementById('lamp').value];
-      const K = parseInt(document.getElementById('kelvin').value, 10);
-
-      const area = L * W;
-      const hm = Math.max(1.0, H - 0.85);
-      const kIdx = area / (hm * (L + W));
-      const cu = Math.min(0.78, Math.max(0.45, 0.42 + 0.34 * (1 - Math.exp(-0.75 * kIdx))));
-      const fm = 0.80;
-      const reqLm = (room.lux * area) / (cu * fm);
-      const minCount = Math.max(1, Math.ceil(reqLm / lamp.lm));
-
-      let cols = Math.max(1, Math.ceil(L / Math.max(1.8, hm * 1.65)));
-      let rows = Math.max(1, Math.ceil(W / Math.max(1.8, hm * 1.65)));
-      while (cols * rows < minCount) {
-        if (L / cols >= W / rows) cols++; else rows++;
+    function zoneGrid(cx, cz, zL, zW, target, hm, lamp, K) {
+      const maxS = Math.max(1.4, hm * 1.65);
+      let cols = Math.max(1, Math.ceil(zL / maxS));
+      let rows = Math.max(1, Math.ceil(zW / maxS));
+      while (cols * rows < target) {
+        if (zL / cols >= zW / rows) cols++; else rows++;
       }
-
-      fixtures = [];
+      const list = [];
       for (let r = 0; r < rows; r++) {
         for (let c = 0; c < cols; c++) {
-          fixtures.push({
-            x: -L / 2 + (L / cols) * (c + 0.5),
-            z: -W / 2 + (W / rows) * (r + 0.5),
+          list.push({
+            x: cx - zL / 2 + (zL / cols) * (c + 0.5),
+            z: cz - zW / 2 + (zW / rows) * (r + 0.5),
             w: lamp.w, lm: lamp.lm, pf: lamp.pf, k: K
           });
         }
+      }
+      return list;
+    }
+
+    function generar() {
+      const d = getDims();
+      const room = ROOMS[document.getElementById('room').value] || ROOMS.sala;
+      const lamp = LAMPS[document.getElementById('lamp').value] || LAMPS.panel_led;
+      const K = parseInt(document.getElementById('kelvin').value, 10);
+
+      const hm = Math.max(0.5, d.H - Math.min(0.85, d.H * 0.45));
+      const kIdx = (2 * d.area) / (hm * d.perim);
+      const cu = Math.min(0.78, Math.max(0.45, 0.42 + 0.34 * (1 - Math.exp(-0.75 * kIdx))));
+      const reqLm = (room.lux * d.area) / (cu * 0.80);
+      const minCount = Math.max(1, Math.ceil(reqLm / lamp.lm));
+
+      if (shapeMode === 'forma_l') {
+        const shareA = Math.max(1, Math.round((minCount * (d.L * d.armW)) / d.area));
+        const shareB = Math.max(1, minCount - shareA);
+        const listA = zoneGrid(0, -d.W / 2 + d.armW / 2, d.L, d.armW, shareA, hm, lamp, K);
+        const listB = zoneGrid(-d.L / 2 + d.armL / 2, -d.W / 2 + d.armW + (d.W - d.armW) / 2, d.armL, d.W - d.armW, shareB, hm, lamp, K);
+        fixtures = listA.concat(listB);
+      } else {
+        fixtures = zoneGrid(0, 0, d.L, d.W, minCount, hm, lamp, K);
       }
       renderAll();
     }
 
     function renderAll() {
-      const L = Math.max(1, parseFloat(document.getElementById('len').value) || 3);
-      const W = Math.max(1, parseFloat(document.getElementById('wid').value) || 3);
-      const H = Math.max(2.1, parseFloat(document.getElementById('hei').value) || 2.6);
+      const d = getDims();
       const room = ROOMS[document.getElementById('room').value];
       const K = parseInt(document.getElementById('kelvin').value, 10);
 
@@ -359,20 +426,34 @@ export function downloadStandaloneLocalHtml(
       ctx.clearRect(0, 0, canvas.width, canvas.height);
 
       const pad = 56;
-      const scale = Math.min((canvas.width - pad * 2) / L, (canvas.height - pad * 2) / W);
-      const rw = L * scale;
-      const rh = W * scale;
+      const scale = Math.min((canvas.width - pad * 2) / d.L, (canvas.height - pad * 2) / d.W);
+      const rw = d.L * scale;
+      const rh = d.W * scale;
       const ox = (canvas.width - rw) / 2;
       const oy = (canvas.height - rh) / 2;
 
-      // Room floor
+      ctx.save();
+      ctx.beginPath();
+      if (shapeMode === 'forma_l') {
+        const ix = ox + d.armL * scale;
+        const iy = oy + d.armW * scale;
+        ctx.moveTo(ox, oy);
+        ctx.lineTo(ox + rw, oy);
+        ctx.lineTo(ox + rw, iy);
+        ctx.lineTo(ix, iy);
+        ctx.lineTo(ix, oy + rh);
+        ctx.lineTo(ox, oy + rh);
+        ctx.closePath();
+      } else {
+        ctx.rect(ox, oy, rw, rh);
+      }
       ctx.fillStyle = '#ffffff';
-      ctx.fillRect(ox, oy, rw, rh);
+      ctx.fill();
+      ctx.clip();
 
-      // Light pools
       fixtures.forEach((f) => {
-        const px = ox + (f.x + L / 2) * scale;
-        const py = oy + (f.z + W / 2) * scale;
+        const px = ox + (f.x + d.L / 2) * scale;
+        const py = oy + (f.z + d.W / 2) * scale;
         const rad = Math.max(scale * 1.15, 45);
         const grad = ctx.createRadialGradient(px, py, 4, px, py, rad);
         grad.addColorStop(0, kelvinHex(f.k) + 'CC');
@@ -383,42 +464,53 @@ export function downloadStandaloneLocalHtml(
         ctx.fill();
       });
 
-      // Metric grid
       ctx.strokeStyle = 'rgba(15,23,42,0.08)';
       ctx.lineWidth = 1;
-      for (let x = 0; x <= L; x += 0.5) {
+      for (let x = 0; x <= d.L; x += 0.5) {
         ctx.beginPath();
         ctx.moveTo(ox + x * scale, oy);
         ctx.lineTo(ox + x * scale, oy + rh);
         ctx.stroke();
       }
-      for (let y = 0; y <= W; y += 0.5) {
+      for (let y = 0; y <= d.W; y += 0.5) {
         ctx.beginPath();
         ctx.moveTo(ox, oy + y * scale);
         ctx.lineTo(ox + rw, oy + y * scale);
         ctx.stroke();
       }
+      ctx.restore();
 
-      // Walls
       ctx.strokeStyle = '#0f172a';
       ctx.lineWidth = 4;
-      ctx.strokeRect(ox, oy, rw, rh);
+      ctx.beginPath();
+      if (shapeMode === 'forma_l') {
+        const ix = ox + d.armL * scale;
+        const iy = oy + d.armW * scale;
+        ctx.moveTo(ox, oy);
+        ctx.lineTo(ox + rw, oy);
+        ctx.lineTo(ox + rw, iy);
+        ctx.lineTo(ix, iy);
+        ctx.lineTo(ix, oy + rh);
+        ctx.lineTo(ox, oy + rh);
+        ctx.closePath();
+      } else {
+        ctx.rect(ox, oy, rw, rh);
+      }
+      ctx.stroke();
 
-      // Dimensions
       ctx.fillStyle = '#0f172a';
       ctx.font = '600 13px monospace';
       ctx.textAlign = 'center';
-      ctx.fillText(L.toFixed(2) + ' m', ox + rw / 2, oy - 14);
+      ctx.fillText(d.L.toFixed(2) + ' m', ox + rw / 2, oy - 14);
       ctx.save();
       ctx.translate(ox - 18, oy + rh / 2);
       ctx.rotate(-Math.PI / 2);
-      ctx.fillText(W.toFixed(2) + ' m', 0, 0);
+      ctx.fillText(d.W.toFixed(2) + ' m', 0, 0);
       ctx.restore();
 
-      // Fixtures
       fixtures.forEach((f, i) => {
-        const px = ox + (f.x + L / 2) * scale;
-        const py = oy + (f.z + W / 2) * scale;
+        const px = ox + (f.x + d.L / 2) * scale;
+        const py = oy + (f.z + d.W / 2) * scale;
         ctx.fillStyle = kelvinHex(f.k);
         ctx.strokeStyle = '#0f172a';
         ctx.lineWidth = 2;
@@ -431,15 +523,14 @@ export function downloadStandaloneLocalHtml(
         ctx.fillText(String(i + 1), px, py + 3.5);
       });
 
-      const area = L * W;
-      const hm = Math.max(1.0, H - 0.85);
-      const kIdx = area / (hm * (L + W));
+      const hm = Math.max(0.5, d.H - Math.min(0.85, d.H * 0.45));
+      const kIdx = (2 * d.area) / (hm * d.perim);
       const cu = Math.min(0.78, Math.max(0.45, 0.42 + 0.34 * (1 - Math.exp(-0.75 * kIdx))));
       const totalLm = fixtures.reduce((s, f) => s + f.lm, 0);
       const totalW = fixtures.reduce((s, f) => s + f.w, 0);
       const totalVA = fixtures.reduce((s, f) => s + f.w / f.pf, 0);
       const amps = totalVA / 220;
-      const lux = Math.round((totalLm * cu * 0.8) / area);
+      const lux = Math.round((totalLm * cu * 0.8) / d.area);
       const itm = amps <= 8 ? '2×10 A' : amps <= 13 ? '2×16 A' : '2×20 A';
 
       document.getElementById('metrics').innerHTML =
@@ -450,7 +541,7 @@ export function downloadStandaloneLocalHtml(
 
       document.getElementById('norma').innerHTML =
         '<strong>Normativa Eléctrica Perú (RNE EM.010 & CNE Utilización)</strong>' +
-        'Área: ' + area.toFixed(2) + ' m² · Perímetro: ' + (2 * (L + W)).toFixed(2) + ' m · Temperatura: ' + K + ' K<br>' +
+        'Área: ' + d.area.toFixed(2) + ' m² · Perímetro: ' + d.perim.toFixed(2) + ' m · Altura: ' + d.H.toFixed(2) + ' m · Temp: ' + K + ' K<br>' +
         'Estado RNE (' + room.name + ', mín. ' + room.min + ' lx): ' + (lux >= room.min ? 'CUMPLE' : 'FALTA ILUMINACIÓN') + '<br>' +
         'Protección sugerida: ITM ' + itm + ' + Diferencial 2×25 A (30 mA) · Conductor NH-80 2.5 mm² (14 AWG).';
     }
@@ -459,25 +550,24 @@ export function downloadStandaloneLocalHtml(
       const rect = e.target.getBoundingClientRect();
       const cx = (e.clientX - rect.left) * (e.target.width / rect.width);
       const cy = (e.clientY - rect.top) * (e.target.height / rect.height);
-      const L = Math.max(1, parseFloat(document.getElementById('len').value) || 3);
-      const W = Math.max(1, parseFloat(document.getElementById('wid').value) || 3);
+      const d = getDims();
       const pad = 56;
-      const scale = Math.min((e.target.width - pad * 2) / L, (e.target.height - pad * 2) / W);
-      const ox = (e.target.width - L * scale) / 2;
-      const oy = (e.target.height - W * scale) / 2;
-      if (cx >= ox && cx <= ox + L * scale && cy >= oy && cy <= oy + W * scale) {
-        const lamp = LAMPS[document.getElementById('lamp').value];
+      const scale = Math.min((e.target.width - pad * 2) / d.L, (e.target.height - pad * 2) / d.W);
+      const ox = (e.target.width - d.L * scale) / 2;
+      const oy = (e.target.height - d.W * scale) / 2;
+      const rx = (cx - ox) / scale - d.L / 2;
+      const rz = (cy - oy) / scale - d.W / 2;
+      const inBox = rx >= -d.L / 2 && rx <= d.L / 2 && rz >= -d.W / 2 && rz <= d.W / 2;
+      const inCutout = shapeMode === 'forma_l' && rx > -d.L / 2 + d.armL && rz > -d.W / 2 + d.armW;
+      if (inBox && !inCutout) {
+        const lamp = LAMPS[document.getElementById('lamp').value] || LAMPS.panel_led;
         const K = parseInt(document.getElementById('kelvin').value, 10);
-        fixtures.push({
-          x: (cx - ox) / scale - L / 2,
-          z: (cy - oy) / scale - W / 2,
-          w: lamp.w, lm: lamp.lm, pf: lamp.pf, k: K
-        });
+        fixtures.push({ x: rx, z: rz, w: lamp.w, lm: lamp.lm, pf: lamp.pf, k: K });
         renderAll();
       }
     });
 
-    generar();
+    setShape(shapeMode);
   </script>
 </body>
 </html>`;
@@ -486,7 +576,7 @@ export function downloadStandaloneLocalHtml(
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = `lumex-peru-${dimensions.lengthM}x${dimensions.widthM}m.html`;
+  a.download = `lumex-peru-${norm.shape}-${norm.lengthM}x${norm.widthM}m.html`;
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
